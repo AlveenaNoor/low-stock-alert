@@ -1,5 +1,6 @@
-import { redirect, Form, useLoaderData } from "react-router";
+import { redirect, Form, Link, useLoaderData } from "react-router";
 import { login } from "../../shopify.server";
+import { APP_NAME } from "../../app-config";
 import styles from "./styles.module.css";
 
 export const loader = async ({ request }) => {
@@ -18,9 +19,10 @@ export default function App() {
   return (
     <div className={styles.index}>
       <div className={styles.content}>
-        <h1 className={styles.heading}>A short heading about [your app]</h1>
+        <h1 className={styles.heading}>{APP_NAME}</h1>
         <p className={styles.text}>
-          A tagline about [your app] that describes your value proposition.
+          Get an email the moment a product runs low, so you can restock before
+          you sell out.
         </p>
         {showForm && (
           <Form className={styles.form} method="post" action="/auth/login">
@@ -36,18 +38,19 @@ export default function App() {
         )}
         <ul className={styles.list}>
           <li>
-            <strong>Product feature</strong>. Some detail about your feature and
-            its benefit to your customer.
+            <strong>Email alerts</strong>. Get notified automatically when a
+            product&apos;s stock drops below your threshold.
           </li>
           <li>
-            <strong>Product feature</strong>. Some detail about your feature and
-            its benefit to your customer.
+            <strong>Low stock dashboard</strong>. See every item that needs
+            restocking in one place.
           </li>
           <li>
-            <strong>Product feature</strong>. Some detail about your feature and
-            its benefit to your customer.
+            <strong>Your threshold</strong>. Choose the stock level that counts
+            as &quot;low&quot; for your store.
           </li>
         </ul>
+        <Link to="/privacy">Privacy policy</Link>
       </div>
     </div>
   );

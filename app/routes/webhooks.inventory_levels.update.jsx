@@ -1,71 +1,100 @@
 import { authenticate } from "../shopify.server";
-import prisma from "../db.server"
-import transporter from "../mail.server"
+import prisma from "../db.server";
+import transporter from "../mail.server";
+import { DEFAULT_THRESHOLD } from "../settings.server";
+import { APP_NAME } from "../app-config";
+import { lowStockAlertEmail } from "../emails/low-stock-alert.server";
 
 export const action = async ({ request }) => {
-    const { shop, payload, admin } = await authenticate.webhook(request);
+  const { shop, payload, admin } = await authenticate.webhook(request);
 
-    const settings = await prisma.settings.findUnique({
-        where: { shop: shop },
-        select: { threshold: true, email: true }
-    });
+  // No session means the app was uninstalled; nothing to do.
+  if (!admin) {
+    return new Response();
+  }
 
-    if (!settings || !settings.email) {
-        return new Response("No merchant settings found", { status: 200 });
-    }
+  const settings = await prisma.settings.findUnique({
+    where: { shop },
+    select: { threshold: true, email: true },
+  });
 
-    const threshold = settings.threshold;
-    const gid = `gid://shopify/InventoryItem/${payload.inventory_item_id}`;
+  if (!settings?.email) {
+    return new Response();
+  }
 
-    if (payload.available < threshold) {
-        const alreadyAlerted = await prisma.lowStockAlert.findUnique({
-            where: { shop_inventoryItemId: { shop, inventoryItemId: gid } }
-        });
-        if (alreadyAlerted) {
-            return new Response("Already alerted", { status: 200 });
+  const threshold = settings.threshold ?? DEFAULT_THRESHOLD;
+  const gid = `gid://shopify/InventoryItem/${payload.inventory_item_id}`;
+
+  // The webhook only reports one location, so look up the variant's total
+  // stock across all locations before deciding whether it's low.
+  const response = await admin.graphql(
+    `
+    #graphql
+    query inventoryItemStock($id: ID!) {
+      inventoryItem(id: $id) {
+        tracked
+        variants(first: 1) {
+          nodes {
+            displayName
+            inventoryQuantity
+          }
         }
-        try {
-            const response = await admin.graphql(`
-                #graphql
-                query getProductTitle($id: ID!) {
-    inventoryItem(id: $id) {
-        variant {
-            product {
-                title
-            }
-        }
+      }
     }
-}
-            `, {
-                variables: { id: gid }
-            });
+  `,
+    { variables: { id: gid } },
+  );
+  const { data } = await response.json();
+  const item = data?.inventoryItem;
+  const variant = item?.variants?.nodes?.[0];
 
-            const data = await response.json();
-            if (data.errors) {
-                console.error("GraphQL errors:", JSON.stringify(data.errors));
-            }
-            // FIX 2 & 3: Safely dig through the new array structure using optional chaining
-            const product = data?.data?.inventoryItem?.variant?.product?.title || "Low Stock Item";
-            await transporter.sendMail({
-                from: process.env.GMAIL_USER,
-                to: settings.email,
-                subject: `${product} stock alert`,
-                text: `${product} is running low — only ${payload.available} units left, below your threshold of ${threshold}. Check your dashboard for details.`,
-            });
-            await prisma.lowStockAlert.create({
-                data: { shop, inventoryItemId: gid }
-            });
+  if (!item?.tracked || !variant) {
+    return new Response();
+  }
 
-        } catch (error) {
-            console.error("Webhook processing failed:", error);
-        }
-        return new Response();
-    }
+  const { displayName, inventoryQuantity } = variant;
 
+  if (inventoryQuantity >= threshold) {
+    // Back above the threshold, so a future drop should alert again.
     await prisma.lowStockAlert.deleteMany({
-        where: { shop, inventoryItemId: gid }
+      where: { shop, inventoryItemId: gid },
     });
+    return new Response();
+  }
 
-    return new Response("No Action Needed", { status: 200 });
+  // Record the alert before sending. The unique constraint makes this the
+  // dedupe check, so webhook retries can't send the same alert twice.
+  try {
+    await prisma.lowStockAlert.create({
+      data: { shop, inventoryItemId: gid },
+    });
+  } catch (error) {
+    if (error.code === "P2002") {
+      return new Response();
+    }
+    throw error;
+  }
+
+  try {
+    await transporter.sendMail({
+      // eslint-disable-next-line no-undef
+      from: { name: APP_NAME, address: process.env.GMAIL_USER },
+      to: settings.email,
+      ...lowStockAlertEmail({
+        shop,
+        productName: displayName,
+        quantity: inventoryQuantity,
+        threshold,
+      }),
+    });
+  } catch (error) {
+    console.error(`Low stock email failed for ${shop}:`, error);
+    // Clear the record so Shopify's retry can try sending again.
+    await prisma.lowStockAlert.deleteMany({
+      where: { shop, inventoryItemId: gid },
+    });
+    return new Response(null, { status: 500 });
+  }
+
+  return new Response();
 };
-

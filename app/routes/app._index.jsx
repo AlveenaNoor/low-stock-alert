@@ -1,256 +1,177 @@
-// import { useLoaderData, Link } from "react-router";
-// import { authenticate } from "../shopify.server";
-// import prisma from "../db.server";
-
-// export const loader = async ({ request }) => {
-//   const { admin, session } = await authenticate.admin(request);
-
-//   const url = new URL(request.url);
-//   const cursor = url.searchParams.get("cursor");
-//   const direction = url.searchParams.get("direction") || "next";
-
-//   const settings = await prisma.settings.upsert({
-//     where: { shop: session.shop },
-//     update: {},
-//     create: { shop: session.shop, threshold: 5 },
-//   });
-
-//   const query =
-//     direction === "prev"
-//       ? `
-//     #graphql
-//     query getProducts($cursor: String) {
-//       products(last: 10, before: $cursor) {
-//         pageInfo {
-//           hasNextPage
-//           hasPreviousPage
-//           endCursor
-//           startCursor
-//         }
-//         edges {
-//           node {
-//             id
-//             title
-//             variants(first: 10) {
-//               edges {
-//                 node {
-//                   id
-//                   title
-//                   inventoryQuantity
-//                 }
-//               }
-//             }
-//           }
-//         }
-//       }
-//     }
-//   `
-//       : `
-//     #graphql
-//     query getProducts($cursor: String) {
-//       products(first: 10, after: $cursor) {
-//         pageInfo {
-//           hasNextPage
-//           hasPreviousPage
-//           endCursor
-//           startCursor
-//         }
-//         edges {
-//           node {
-//             id
-//             title
-//             variants(first: 10) {
-//               edges {
-//                 node {
-//                   id
-//                   title
-//                   inventoryQuantity
-//                 }
-//               }
-//             }
-//           }
-//         }
-//       }
-//     }
-//   `;
-
-//   const response = await admin.graphql(query, {
-//     variables: { cursor },
-//   });
-
-//   const data = await response.json();
-//   if (data.errors) {
-//     console.error("GraphQL errors:", JSON.stringify(data.errors));
-//   }
-
-//   const products = data.data.products.edges.map(({ node }) => node);
-//   const pageInfo = data.data.products.pageInfo;
-
-//   return { products, settings, pageInfo };
-// };
-
-// export default function Index() {
-//   const { products, settings, pageInfo } = useLoaderData();
-
-//   return (
-//     <s-page heading="Low Stock Dashboard">
-//       <s-section heading="All Products">
-//         {products.map((product) =>
-//           product.variants.edges.map(({ node: variant }) => (
-//             <s-box
-//               key={variant.id}
-//               padding="base"
-//               borderWidth="base"
-//               borderRadius="base"
-//             >
-//               <s-text>
-//                 {product.title} — {variant.title}: {variant.inventoryQuantity}{" "}
-//                 units{" "}
-//                 {variant.inventoryQuantity < settings.threshold
-//                   ? "🔴 LOW STOCK"
-//                   : " "}
-//               </s-text>
-//             </s-box>
-//           )),
-//         )}
-
-//         <s-box padding="base">
-//           <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
-//             {pageInfo.hasPreviousPage && (
-//               <Link to={`?cursor=${pageInfo.startCursor}&direction=prev`}>
-//                 <s-button variant="secondary">Previous</s-button>
-//               </Link>
-//             )}
-//             {pageInfo.hasNextPage && (
-//               <Link to={`?cursor=${pageInfo.endCursor}&direction=next`}>
-//                 <s-button variant="primary">Next</s-button>
-//               </Link>
-//             )}
-//           </div>
-//         </s-box>
-//       </s-section>
-//     </s-page>
-//   );
-// }
-
-import { useLoaderData, Link } from "react-router";
+import { useLoaderData, useNavigate } from "react-router";
 import { authenticate } from "../shopify.server";
-import prisma from "../db.server";
+import { getSettings, DEFAULT_THRESHOLD } from "../settings.server";
+
+const PAGE_SIZE = 25;
 
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
 
   const url = new URL(request.url);
   const cursor = url.searchParams.get("cursor");
-  const direction = url.searchParams.get("direction") || "next";
+  const direction = url.searchParams.get("direction");
 
-  const settings = await prisma.settings.upsert({
-    where: { shop: session.shop },
-    update: {},
-    create: { shop: session.shop, threshold: 5 },
-  });
+  const settings = await getSettings(admin, session.shop);
+  const threshold = settings.threshold ?? DEFAULT_THRESHOLD;
 
-  const query =
+  const pagination =
     direction === "prev"
-      ? `
-    #graphql
-    query getVariants($cursor: String) {
-      productVariants(last: 10, before: $cursor) {
-        pageInfo {
-          hasNextPage
-          hasPreviousPage
-          endCursor
-          startCursor
-        }
-        edges {
-          node {
+      ? { last: PAGE_SIZE, before: cursor }
+      : { first: PAGE_SIZE, after: cursor };
+
+  try {
+    const response = await admin.graphql(
+      `
+      #graphql
+      query lowStockVariants(
+        $first: Int
+        $last: Int
+        $after: String
+        $before: String
+        $query: String!
+      ) {
+        productVariants(
+          first: $first
+          last: $last
+          after: $after
+          before: $before
+          query: $query
+          sortKey: INVENTORY_QUANTITY
+        ) {
+          pageInfo {
+            hasNextPage
+            hasPreviousPage
+            endCursor
+            startCursor
+          }
+          nodes {
             id
-            title
+            displayName
             inventoryQuantity
+            inventoryItem {
+              tracked
+            }
             product {
-              title
+              id
             }
           }
         }
       }
-    }
-  `
-      : `
-    #graphql
-    query getVariants($cursor: String) {
-      productVariants(first: 10, after: $cursor) {
-        pageInfo {
-          hasNextPage
-          hasPreviousPage
-          endCursor
-          startCursor
-        }
-        edges {
-          node {
-            id
-            title
-            inventoryQuantity
-            product {
-              title
-            }
-          }
-        }
-      }
-    }
-  `;
+    `,
+      {
+        variables: {
+          ...pagination,
+          query: `inventory_quantity:<${threshold}`,
+        },
+      },
+    );
+    const { data } = await response.json();
 
-  const response = await admin.graphql(query, {
-    variables: { cursor },
-  });
+    // Skip variants that don't track inventory, since they have no real stock
+    // count. Also recheck the live quantity: Shopify's search index can lag a
+    // few minutes behind stock changes, so a just-restocked item may still
+    // match the query.
+    const variants = data.productVariants.nodes
+      .filter(
+        (variant) =>
+          variant.inventoryItem?.tracked &&
+          variant.inventoryQuantity < threshold,
+      )
+      .map((variant) => ({
+        id: variant.id,
+        displayName: variant.displayName,
+        inventoryQuantity: variant.inventoryQuantity,
+        productId: variant.product.id.split("/").pop(),
+      }));
 
-  const data = await response.json();
-  if (data.errors) {
-    console.error("GraphQL errors:", JSON.stringify(data.errors));
+    return {
+      variants,
+      pageInfo: data.productVariants.pageInfo,
+      threshold,
+      email: settings.email,
+      error: null,
+    };
+  } catch (error) {
+    console.error(`Failed to load low stock items for ${session.shop}:`, error);
+    return {
+      variants: [],
+      pageInfo: null,
+      threshold,
+      email: settings.email,
+      error: "We couldn't load your inventory. Please refresh the page.",
+    };
   }
-
-  const variants = data.data.productVariants.edges.map(({ node }) => node);
-  const pageInfo = data.data.productVariants.pageInfo;
-
-  return { variants, settings, pageInfo };
 };
 
 export default function Index() {
-  const { variants, settings, pageInfo } = useLoaderData();
+  const { variants, pageInfo, threshold, email, error } = useLoaderData();
+  const navigate = useNavigate();
 
   return (
     <s-page heading="Low Stock Dashboard">
-      <s-section heading="All Products">
-        {variants.map((variant) => (
-          <s-box
-            key={variant.id}
-            padding="base"
-            borderWidth="base"
-            borderRadius="base"
-          >
-            <s-text>
-              {variant.product.title} — {variant.title}:{" "}
-              {variant.inventoryQuantity} units{" "}
-              {variant.inventoryQuantity < settings.threshold
-                ? "🔴 LOW STOCK"
-                : " "}
-            </s-text>
-          </s-box>
-        ))}
+      {!email && (
+        <s-banner tone="warning" heading="Add an alert email">
+          Alerts are paused until you add an email in{" "}
+          <s-link href="/app/settings">Settings</s-link>.
+        </s-banner>
+      )}
+      {error && <s-banner tone="critical">{error}</s-banner>}
 
-        <s-box padding="base">
-          <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
+      <s-section heading={`Items with fewer than ${threshold} in stock`}>
+        {!error && variants.length === 0 ? (
+          <s-paragraph>
+            Nothing is running low right now. We&apos;ll email you when an item
+            drops below {threshold}.
+          </s-paragraph>
+        ) : (
+          <s-table>
+            <s-table-header-row>
+              <s-table-header>Product</s-table-header>
+              <s-table-header format="numeric">In stock</s-table-header>
+            </s-table-header-row>
+            <s-table-body>
+              {variants.map((variant) => (
+                <s-table-row key={variant.id}>
+                  <s-table-cell>
+                    <s-link href={`shopify://admin/products/${variant.productId}`}>
+                      {variant.displayName}
+                    </s-link>
+                  </s-table-cell>
+                  <s-table-cell>
+                    <s-badge tone={variant.inventoryQuantity <= 0 ? "critical" : "warning"}>
+                      {variant.inventoryQuantity <= 0
+                        ? "Out of stock"
+                        : String(variant.inventoryQuantity)}
+                    </s-badge>
+                  </s-table-cell>
+                </s-table-row>
+              ))}
+            </s-table-body>
+          </s-table>
+        )}
+
+        {(pageInfo?.hasPreviousPage || pageInfo?.hasNextPage) && (
+          <s-stack direction="inline" gap="base" justifyContent="end">
             {pageInfo.hasPreviousPage && (
-              <Link to={`?cursor=${pageInfo.startCursor}&direction=prev`}>
-                <s-button variant="secondary">Previous</s-button>
-              </Link>
+              <s-button
+                onClick={() =>
+                  navigate(`?cursor=${pageInfo.startCursor}&direction=prev`)
+                }
+              >
+                Previous
+              </s-button>
             )}
             {pageInfo.hasNextPage && (
-              <Link to={`?cursor=${pageInfo.endCursor}&direction=next`}>
-                <s-button variant="primary">Next</s-button>
-              </Link>
+              <s-button
+                onClick={() =>
+                  navigate(`?cursor=${pageInfo.endCursor}&direction=next`)
+                }
+              >
+                Next
+              </s-button>
             )}
-          </div>
-        </s-box>
+          </s-stack>
+        )}
       </s-section>
     </s-page>
   );
