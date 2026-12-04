@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useLoaderData, useActionData, useNavigation, Form } from "react-router";
+import { useLoaderData, useActionData, Form } from "react-router";
 import { useAppBridge } from "@shopify/app-bridge-react";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
@@ -65,9 +65,7 @@ export const action = async ({ request }) => {
 export default function Settings() {
   const { threshold, email } = useLoaderData();
   const actionData = useActionData();
-  const navigation = useNavigation();
   const shopify = useAppBridge();
-  const isSaving = navigation.state === "submitting";
 
   useEffect(() => {
     if (actionData?.success) {
@@ -76,32 +74,36 @@ export default function Settings() {
   }, [actionData, shopify]);
 
   return (
-    <s-page heading="Settings">
-      <Form method="post">
-        <s-section heading="Low stock alerts">
-          <s-stack direction="block" gap="base">
+    <s-page heading="Settings" inlineSize="small">
+      {/* data-save-bar shows Shopify's Save / Discard bar as soon as a field
+          changes, and warns before leaving with unsaved changes. Save submits
+          this form; Discard resets the fields to their saved values. */}
+      <Form method="post" data-save-bar>
+        <s-stack gap="base">
+          <s-section heading="Alert email">
+            <s-email-field
+              name="email"
+              label="Email address"
+              details="Low stock alerts are sent to this address."
+              defaultValue={email}
+              error={actionData?.errors?.email}
+              required
+            ></s-email-field>
+          </s-section>
+          <s-section heading="Low stock threshold">
             <s-number-field
               name="threshold"
-              label="Low stock threshold"
-              details="You'll get an alert when an item's total stock drops below this number."
+              label="Alert at this stock level or lower"
+              details={`You'll get one email when an item's total stock (across all locations) reaches this number or lower. Changing it re-checks every item. Whole numbers from 1 to ${MAX_THRESHOLD.toLocaleString("en-US")}.`}
               defaultValue={String(threshold)}
               min={1}
               max={MAX_THRESHOLD}
               step={1}
               error={actionData?.errors?.threshold}
+              required
             ></s-number-field>
-            <s-email-field
-              name="email"
-              label="Alert email"
-              details="Where low stock alerts are sent."
-              defaultValue={email}
-              error={actionData?.errors?.email}
-            ></s-email-field>
-            <s-button type="submit" variant="primary" loading={isSaving}>
-              Save
-            </s-button>
-          </s-stack>
-        </s-section>
+          </s-section>
+        </s-stack>
       </Form>
     </s-page>
   );

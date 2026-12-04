@@ -3,6 +3,7 @@ import prisma from "../db.server";
 import { sendMail } from "../mail.server";
 import { getSettings, DEFAULT_THRESHOLD } from "../settings.server";
 import { lowStockAlertEmail } from "../emails/low-stock-alert.server";
+import { isLowStock } from "../low-stock";
 
 export const action = async ({ request }) => {
   const { shop, payload, admin } = await authenticate.webhook(request);
@@ -52,7 +53,7 @@ export const action = async ({ request }) => {
 
   const { displayName, inventoryQuantity } = variant;
 
-  if (inventoryQuantity >= threshold) {
+  if (!isLowStock(inventoryQuantity, threshold)) {
     // Back above the threshold, so a future drop should alert again.
     await prisma.lowStockAlert.deleteMany({
       where: { shop, inventoryItemId: gid },

@@ -1,6 +1,8 @@
-import { useLoaderData, useNavigate } from "react-router";
+import { useEffect, useRef } from "react";
+import { useLoaderData, useNavigate, useNavigation, useRevalidator } from "react-router";
 import { authenticate } from "../shopify.server";
 import { getSettings, DEFAULT_THRESHOLD } from "../settings.server";
+import { isLowStock, lowStockSearchQuery } from "../low-stock";
 
 const PAGE_SIZE = 20;
 
@@ -10,7 +12,6 @@ export const loader = async ({ request }) => {
   const url = new URL(request.url);
   const cursor = url.searchParams.get("cursor");
   const direction = url.searchParams.get("direction");
-  const page = Math.max(1, Number.parseInt(url.searchParams.get("page"), 10) || 1);
 
   const settings = await getSettings(admin, session.shop);
   const threshold = settings.threshold ?? DEFAULT_THRESHOLD;
@@ -64,7 +65,7 @@ export const loader = async ({ request }) => {
           ...pagination,
           // managed:true leaves out variants that don't track inventory, so
           // every page comes back full instead of being trimmed afterwards.
-          query: `inventory_quantity:<${threshold} AND managed:true`,
+          query: lowStockSearchQuery(threshold),
         },
       },
     );
@@ -77,7 +78,7 @@ export const loader = async ({ request }) => {
       .filter(
         (variant) =>
           variant.inventoryItem?.tracked &&
-          variant.inventoryQuantity < threshold,
+          isLowStock(variant.inventoryQuantity, threshold),
       )
       .map((variant) => ({
         id: variant.id,
@@ -86,13 +87,9 @@ export const loader = async ({ request }) => {
         productId: variant.product.id.split("/").pop(),
       }));
 
-    const { pageInfo } = data.productVariants;
-
     return {
       variants,
-      pageInfo,
-      // Going back from page 2 always lands on page 1, even if the URL says otherwise.
-      page: pageInfo.hasPreviousPage ? page : 1,
+      pageInfo: data.productVariants.pageInfo,
       threshold,
       email: settings.email,
       error: null,
@@ -102,99 +99,152 @@ export const loader = async ({ request }) => {
     return {
       variants: [],
       pageInfo: null,
-      page: 1,
       threshold,
       email: settings.email,
-      error: "We couldn't load your inventory. Please refresh the page.",
+      error: "Something went wrong while loading your inventory from Shopify.",
     };
   }
 };
 
 export default function Index() {
-  const { variants, pageInfo, page, threshold, email, error } = useLoaderData();
+  const { variants, pageInfo, threshold, email, error } = useLoaderData();
   const navigate = useNavigate();
+  const navigation = useNavigation();
+  const revalidator = useRevalidator();
+  const tableRef = useRef(null);
 
-  const firstItem = (page - 1) * PAGE_SIZE + 1;
-  const lastItem = firstItem + variants.length - 1;
+  const isLoading =
+    revalidator.state === "loading" ||
+    (navigation.state === "loading" && navigation.location?.pathname === "/app");
+  const hasPages = Boolean(pageInfo?.hasPreviousPage || pageInfo?.hasNextPage);
 
-  const goToPage = (cursor, direction, nextPage) =>
-    navigate(
-      `?cursor=${encodeURIComponent(cursor)}&direction=${direction}&page=${nextPage}`,
-    );
+  // s-table reports page changes as custom events, which React 18 can't attach
+  // through props, so listen on the element directly.
+  useEffect(() => {
+    const table = tableRef.current;
+    if (!table || !pageInfo) return undefined;
+
+    const goTo = (cursor, direction) =>
+      navigate(`?cursor=${encodeURIComponent(cursor)}&direction=${direction}`);
+    const onNext = () => goTo(pageInfo.endCursor, "next");
+    const onPrevious = () => goTo(pageInfo.startCursor, "prev");
+
+    table.addEventListener("nextpage", onNext);
+    table.addEventListener("previouspage", onPrevious);
+    return () => {
+      table.removeEventListener("nextpage", onNext);
+      table.removeEventListener("previouspage", onPrevious);
+    };
+  }, [navigate, pageInfo]);
 
   return (
-    <s-page heading="Low Stock Dashboard">
+    <s-page heading="Low stock">
       {!email && (
-        <s-banner tone="warning" heading="Add an alert email">
-          Alerts are paused until you add an email in{" "}
-          <s-link href="/app/settings">Settings</s-link>.
+        <s-banner tone="warning" heading="Alerts are paused">
+          <s-paragraph>
+            Add an alert email so we can tell you when stock runs low.
+          </s-paragraph>
+          <s-button slot="secondary-actions" href="/app/settings">
+            Add email
+          </s-button>
         </s-banner>
       )}
-      {error && <s-banner tone="critical">{error}</s-banner>}
 
-      <s-section heading={`Items with fewer than ${threshold} in stock`}>
-        {!error && variants.length === 0 ? (
-          <s-paragraph>
-            Nothing is running low right now. We&apos;ll email you when an item
-            drops below {threshold}.
-          </s-paragraph>
-        ) : (
-          <s-table>
-            <s-table-header-row>
-              <s-table-header>Product</s-table-header>
-              <s-table-header format="numeric">In stock</s-table-header>
-            </s-table-header-row>
-            <s-table-body>
-              {variants.map((variant) => (
-                <s-table-row key={variant.id}>
-                  <s-table-cell>
-                    <s-link href={`shopify://admin/products/${variant.productId}`}>
-                      {variant.displayName}
-                    </s-link>
-                  </s-table-cell>
-                  <s-table-cell>
-                    <s-badge tone={variant.inventoryQuantity <= 0 ? "critical" : "warning"}>
-                      {variant.inventoryQuantity <= 0
-                        ? "Out of stock"
-                        : String(variant.inventoryQuantity)}
-                    </s-badge>
-                  </s-table-cell>
-                </s-table-row>
-              ))}
-            </s-table-body>
-          </s-table>
-        )}
-
-        {(pageInfo?.hasPreviousPage || pageInfo?.hasNextPage) && (
-          <s-stack
-            direction="inline"
-            gap="base"
-            justifyContent="end"
-            alignItems="center"
+      {error ? (
+        <s-banner tone="critical" heading="We couldn't load your inventory">
+          <s-paragraph>{error}</s-paragraph>
+          <s-button
+            slot="secondary-actions"
+            onClick={() => revalidator.revalidate()}
+            loading={isLoading || undefined}
           >
-            {variants.length > 0 && (
-              <s-text>
-                Page {page} · Items {firstItem}–{lastItem}
-              </s-text>
-            )}
-            {pageInfo.hasPreviousPage && (
-              <s-button
-                onClick={() =>
-                  goToPage(pageInfo.startCursor, "prev", page - 1)
-                }
-              >
-                Previous
-              </s-button>
-            )}
-            {pageInfo.hasNextPage && (
-              <s-button
-                onClick={() => goToPage(pageInfo.endCursor, "next", page + 1)}
-              >
-                Next
-              </s-button>
+            Try again
+          </s-button>
+        </s-banner>
+      ) : (
+        <s-section
+          heading={
+            variants.length > 0
+              ? `Items with ${threshold} or fewer in stock`
+              : undefined
+          }
+          accessibilityLabel="Low stock items"
+        >
+          {variants.length === 0 ? (
+            <s-stack alignItems="center" gap="base" padding="large">
+              <s-heading>Everything&apos;s in stock</s-heading>
+              <s-paragraph>
+                No items have {threshold} or fewer in stock.
+                {email
+                  ? ` We'll email ${email} when one does.`
+                  : " Add an alert email to get notified when one does."}
+              </s-paragraph>
+              <s-button href="/app/settings">Change threshold</s-button>
+            </s-stack>
+          ) : (
+            <s-table
+              ref={tableRef}
+              paginate={hasPages || undefined}
+              hasPreviousPage={pageInfo?.hasPreviousPage || undefined}
+              hasNextPage={pageInfo?.hasNextPage || undefined}
+              loading={isLoading || undefined}
+            >
+              <s-table-header-row>
+                <s-table-header listSlot="primary">Product</s-table-header>
+                <s-table-header listSlot="secondary" format="numeric">
+                  Stock
+                </s-table-header>
+              </s-table-header-row>
+              <s-table-body>
+                {variants.map((variant) => (
+                  <s-table-row key={variant.id}>
+                    <s-table-cell>
+                      <s-link href={`shopify://admin/products/${variant.productId}`}>
+                        {variant.displayName}
+                      </s-link>
+                    </s-table-cell>
+                    <s-table-cell>
+                      {variant.inventoryQuantity <= 0 ? (
+                        <s-badge tone="critical">Out of stock</s-badge>
+                      ) : (
+                        <s-badge tone="warning">
+                          {`${variant.inventoryQuantity} left`}
+                        </s-badge>
+                      )}
+                    </s-table-cell>
+                  </s-table-row>
+                ))}
+              </s-table-body>
+            </s-table>
+          )}
+        </s-section>
+      )}
+
+      <s-section slot="aside" heading="Email alerts">
+        <s-stack gap="base">
+          <s-stack direction="inline" gap="small" alignItems="center">
+            <s-text>Status</s-text>
+            {email ? (
+              <s-badge tone="success">On</s-badge>
+            ) : (
+              <s-badge tone="warning">Paused</s-badge>
             )}
           </s-stack>
-        )}
+          <s-paragraph>
+            {email ? (
+              <>
+                Sent to <s-text type="strong">{email}</s-text>
+              </>
+            ) : (
+              "No alert email yet."
+            )}
+          </s-paragraph>
+          <s-paragraph>
+            You&apos;ll get one email when an item&apos;s stock reaches{" "}
+            <s-text type="strong">{threshold}</s-text> or fewer.
+          </s-paragraph>
+          <s-link href="/app/settings">Edit settings</s-link>
+        </s-stack>
       </s-section>
     </s-page>
   );

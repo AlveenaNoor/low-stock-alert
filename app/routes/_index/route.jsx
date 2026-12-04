@@ -39,7 +39,7 @@ export default function App() {
         <ul className={styles.list}>
           <li>
             <strong>Email alerts</strong>. Get notified automatically when a
-            product&apos;s stock drops below your threshold.
+            product&apos;s stock reaches your threshold.
           </li>
           <li>
             <strong>Low stock dashboard</strong>. See every item that needs

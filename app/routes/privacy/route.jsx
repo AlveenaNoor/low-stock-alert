@@ -104,7 +104,7 @@ export default function Privacy() {
         <article className={styles.card}>
           <p>
             {APP_NAME} (&quot;the app&quot;, &quot;we&quot;) sends Shopify
-            merchants an email when a product&apos;s stock drops below a level
+            merchants an email when a product&apos;s stock drops to a level
             they choose. This policy explains what information the app collects
             when you install it, how it&apos;s used, and how it&apos;s deleted.
           </p>

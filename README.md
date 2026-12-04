@@ -1,11 +1,11 @@
 # Stocknudge-Low Stock Alert
 
-A Shopify app that emails merchants when a product's stock drops below a threshold they choose.
+A Shopify app that emails merchants when a product's stock reaches a threshold they choose (at or below it).
 
 ## Features
 
-- **Email alerts:** one email when an item's total stock (across all locations) drops below the threshold. It doesn't repeat until the item is restocked to the threshold or above, or the merchant changes the threshold.
-- **Low stock dashboard:** lists every tracked item below the threshold, lowest stock first.
+- **Email alerts:** one email when an item's total stock (across all locations) reaches the threshold or lower. With a threshold of 5, stock of 5 triggers an alert. It doesn't repeat while the item stays at or below the threshold; it can alert again once the item is restocked above the threshold, or the merchant changes the threshold.
+- **Low stock dashboard:** lists every tracked item at or below the threshold, lowest stock first, plus where alerts are sent.
 - **Settings:** the threshold (1–1,000) and the alert email. The email defaults to the store owner's email.
 
 ## Tech stack
