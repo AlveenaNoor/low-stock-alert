@@ -1,13 +1,18 @@
 # Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
 
-client_id = "ef76cfb97389dcc7f89ec6e666c5843a"
-name = "Low Stock Alert"
+client_id = "0a54f1c15055ae40f4ff5a609ad5451f"
 application_url = "https://shopify.dev/apps/default-app-home"
 embedded = true
+name = "Stocknudge-Low Stock Alert"
 
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
 scopes = "read_products,read_inventory"
+optional_scopes = [ ]
+use_legacy_install_flow = false
+
+[auth]
+redirect_urls = [ "https://shopify.dev/apps/default-app-home/api/auth" ]
 
 [webhooks]
 api_version = "2026-04"
@@ -27,9 +32,6 @@ api_version = "2026-04"
   [[webhooks.subscriptions]]
   compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
   uri = "/webhooks/compliance"
-
-[auth]
-redirect_urls = [ "https://shopify.dev/apps/default-app-home/api/auth" ]
 
 [build]
 automatically_update_urls_on_dev = true

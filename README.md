@@ -1,4 +1,4 @@
-# Low Stock Alert
+# Stocknudge-Low Stock Alert
 
 A Shopify app that emails merchants when a product's stock drops below a threshold they choose.
 

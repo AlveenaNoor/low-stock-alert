@@ -1,7 +1,7 @@
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import transporter from "../mail.server";
-import { DEFAULT_THRESHOLD } from "../settings.server";
+import { getSettings, DEFAULT_THRESHOLD } from "../settings.server";
 import { APP_NAME } from "../app-config";
 import { lowStockAlertEmail } from "../emails/low-stock-alert.server";
 
@@ -13,12 +13,11 @@ export const action = async ({ request }) => {
     return new Response();
   }
 
-  const settings = await prisma.settings.findUnique({
-    where: { shop },
-    select: { threshold: true, email: true },
-  });
+  // Creates the shop's settings (default threshold, store owner's email) if
+  // the merchant hasn't opened the app yet, so alerts work from install.
+  const settings = await getSettings(admin, shop);
 
-  if (!settings?.email) {
+  if (!settings.email) {
     return new Response();
   }
 
