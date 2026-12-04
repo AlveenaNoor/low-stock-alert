@@ -1,8 +1,7 @@
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
-import transporter from "../mail.server";
+import { sendMail } from "../mail.server";
 import { getSettings, DEFAULT_THRESHOLD } from "../settings.server";
-import { APP_NAME } from "../app-config";
 import { lowStockAlertEmail } from "../emails/low-stock-alert.server";
 
 export const action = async ({ request }) => {
@@ -75,9 +74,9 @@ export const action = async ({ request }) => {
   }
 
   try {
-    await transporter.sendMail({
-      // eslint-disable-next-line no-undef
-      from: { name: APP_NAME, address: process.env.GMAIL_USER },
+    // The recipient is this shop's own saved alert email. `shop` comes from
+    // the webhook's verified signature, so one store can't read another's.
+    await sendMail({
       to: settings.email,
       ...lowStockAlertEmail({
         shop,

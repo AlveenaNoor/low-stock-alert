@@ -8,7 +8,7 @@ export const meta = () => [{ title: `Privacy Policy | ${APP_NAME}` }];
 
 export const loader = async () => {
   // eslint-disable-next-line no-undef
-  const contactEmail = process.env.SUPPORT_EMAIL || process.env.GMAIL_USER || "";
+  const contactEmail = process.env.SUPPORT_EMAIL || "";
   return { contactEmail };
 };
 

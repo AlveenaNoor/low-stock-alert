@@ -1,3 +1,19 @@
+# Secrets: set these in the hosting provider instead.
+.env
+.env.*
+
+# Local tooling, caches and build output (the image builds its own).
+.git
+.shopify
+.react-router
 .cache
 build
 node_modules
+*.sqlite
+*.sqlite-journal
+
+# Editor and AI tool settings.
+.cursor
+.gemini
+.mcp.json
+.vscode

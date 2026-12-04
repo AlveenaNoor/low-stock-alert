@@ -1,33 +1,33 @@
-// import nodemailer from "nodemailer";
-
-// const transporter = nodemailer.createTransport({
-//   service: "gmail",
-//   auth: {
-//     user: process.env.GMAIL_USER,
-//     pass: process.env.GMAIL_APP_PASSWORD,
-//   },
-// });
-
-// export default transporter;
 import { Resend } from "resend";
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 
-const transporter = {
-  async sendMail({ to, subject, html, text }) {
-    const { data, error } = await resend.emails.send({
-      from: process.env.MAIL_FROM,
-      to,
-      subject,
-      html,
-      text,
-    });
-    if (error) {
-      console.error("Resend error:", error);
-      throw new Error(error.message);
-    }
-    return { messageId: data.id };
-  },
-};
+// Sends one email through Resend. The sender comes from MAIL_FROM, for example
+// "Stocknudge <alerts@stocknudge.app>". Its domain must be verified in Resend,
+// or Resend only delivers to the Resend account owner's own address.
+// Throws if Resend reports a failure, so callers never treat it as sent.
+export async function sendMail({ to, subject, html, text }) {
+  const from = process.env.MAIL_FROM;
+  if (!from) {
+    throw new Error("MAIL_FROM is not set");
+  }
 
-export default transporter;
+  const { data, error } = await resend.emails.send({
+    from,
+    to,
+    subject,
+    html,
+    text,
+  });
+
+  if (error) {
+    // Log only Resend's error details, never the API key or email body.
+    const failure = new Error(
+      `Resend rejected the email (${error.statusCode ?? "no status"} ${error.name}): ${error.message}`,
+    );
+    failure.statusCode = error.statusCode;
+    throw failure;
+  }
+
+  return { messageId: data.id };
+}
