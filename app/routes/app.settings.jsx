@@ -80,28 +80,46 @@ export default function Settings() {
           this form; Discard resets the fields to their saved values. */}
       <Form method="post" data-save-bar>
         <s-stack gap="base">
+          <s-banner tone="info" heading="How alerts work">
+            <s-paragraph>
+              We send one email when an item&apos;s stock reaches your threshold
+              or lower, and again only after it&apos;s restocked above it.
+            </s-paragraph>
+          </s-banner>
           <s-section heading="Alert email">
-            <s-email-field
-              name="email"
-              label="Email address"
-              details="Low stock alerts are sent to this address."
-              defaultValue={email}
-              error={actionData?.errors?.email}
-              required
-            ></s-email-field>
+            <s-stack gap="base">
+              <s-stack direction="inline" gap="small-200" alignItems="center">
+                <s-icon type="email" tone="info"></s-icon>
+                <s-text color="subdued">Where we send low stock alerts</s-text>
+              </s-stack>
+              <s-email-field
+                name="email"
+                label="Email address"
+                details="Low stock alerts are sent to this address."
+                defaultValue={email}
+                error={actionData?.errors?.email}
+                required
+              ></s-email-field>
+            </s-stack>
           </s-section>
           <s-section heading="Low stock threshold">
-            <s-number-field
-              name="threshold"
-              label="Alert at this stock level or lower"
-              details={`You'll get one email when an item's total stock (across all locations) reaches this number or lower. Changing it re-checks every item. Whole numbers from 1 to ${MAX_THRESHOLD.toLocaleString("en-US")}.`}
-              defaultValue={String(threshold)}
-              min={1}
-              max={MAX_THRESHOLD}
-              step={1}
-              error={actionData?.errors?.threshold}
-              required
-            ></s-number-field>
+            <s-stack gap="base">
+              <s-stack direction="inline" gap="small-200" alignItems="center">
+                <s-icon type="inventory" tone="warning"></s-icon>
+                <s-text color="subdued">When an item counts as low stock</s-text>
+              </s-stack>
+              <s-number-field
+                name="threshold"
+                label="Alert at this stock level or lower"
+                details={`You'll get one email when an item's total stock (across all locations) reaches this number or lower. Changing it re-checks every item. Whole numbers from 1 to ${MAX_THRESHOLD.toLocaleString("en-US")}.`}
+                defaultValue={String(threshold)}
+                min={1}
+                max={MAX_THRESHOLD}
+                step={1}
+                error={actionData?.errors?.threshold}
+                required
+              ></s-number-field>
+            </s-stack>
           </s-section>
         </s-stack>
       </Form>

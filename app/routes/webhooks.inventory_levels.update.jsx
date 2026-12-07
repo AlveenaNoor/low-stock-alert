@@ -74,10 +74,11 @@ export const action = async ({ request }) => {
     throw error;
   }
 
+  let sent;
   try {
     // The recipient is this shop's own saved alert email. `shop` comes from
     // the webhook's verified signature, so one store can't read another's.
-    await sendMail({
+    sent = await sendMail({
       to: settings.email,
       ...lowStockAlertEmail({
         shop,
@@ -93,6 +94,18 @@ export const action = async ({ request }) => {
       where: { shop, inventoryItemId: gid },
     });
     return new Response(null, { status: 500 });
+  }
+
+  // Resend accepted the email: count it for "Emails sent this month". This
+  // runs only after a successful send, so failed attempts are never counted.
+  // If it fails, the email has still gone out, so log it and return 200;
+  // a 500 here would make Shopify retry for an alert that was already sent.
+  try {
+    await prisma.sentAlert.create({
+      data: { shop, inventoryItemId: gid, resendId: sent?.messageId ?? null },
+    });
+  } catch (error) {
+    console.error(`Couldn't record sent alert for ${shop}:`, error);
   }
 
   return new Response();

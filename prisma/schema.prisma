@@ -47,3 +47,16 @@ model LowStockAlert {
 
   @@unique([shop, inventoryItemId])
 }
+// One row per alert email Resend accepted for sending. Rows are only ever
+// added (never cleared on restock or threshold change, unlike LowStockAlert),
+// so the dashboard can count emails sent this month. Failed sends aren't
+// recorded. Deleted with the rest of the shop's data on shop/redact.
+model SentAlert {
+  id              String   @id @default(cuid())
+  shop            String
+  inventoryItemId String
+  resendId        String?
+  sentAt          DateTime @default(now())
+
+  @@index([shop, sentAt])
+}

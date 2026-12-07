@@ -37,21 +37,21 @@ export function lowStockAlertEmail({ shop, productName, quantity, threshold }) {
   ].join("\n");
 
   const name = escapeHtml(productName);
-  // Same colors as Shopify's warning and critical badges.
+  // StockNudge palette: red for out of stock, amber for low stock.
   const pill = isOut
-    ? "background:#fed3d1;color:#8e1f0b;"
-    : "background:#ffeb78;color:#4f4700;";
+    ? "background:#FEF2F2;color:#DC2626;border:1px solid #FECACA;"
+    : "background:#FFFBEB;color:#D97706;border:1px solid #FDE68A;";
   const pillStyle = `display:inline-block;padding:2px 10px;border-radius:999px;${pill}`;
 
   const html = `<!doctype html>
 <html>
-  <body style="margin:0;padding:0;background:#f1f1f1;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#303030;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f1f1;padding:24px 12px;">
+  <body style="margin:0;padding:0;background:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1E293B;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F8FAFC;padding:24px 12px;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border-radius:12px;overflow:hidden;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #E2E8F0;border-radius:12px;overflow:hidden;">
             <tr>
-              <td style="padding:20px 24px;border-bottom:1px solid #e3e3e3;font-size:14px;font-weight:600;color:#616161;">
+              <td style="padding:18px 24px;background:#2563EB;border-bottom:3px solid #0D9488;font-size:15px;font-weight:700;color:#ffffff;">
                 ${escapeHtml(APP_NAME)}
               </td>
             </tr>
@@ -60,20 +60,20 @@ export function lowStockAlertEmail({ shop, productName, quantity, threshold }) {
                 <p style="margin:0 0 8px;"><span style="${pillStyle}font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">
                   ${isOut ? "Out of stock" : "Low stock"}
                 </span></p>
-                <h1 style="margin:0 0 20px;font-size:20px;line-height:1.3;color:#303030;">${name}</h1>
-                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f7f7;border-radius:8px;">
+                <h1 style="margin:0 0 20px;font-size:20px;line-height:1.3;color:#1E293B;">${name}</h1>
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#EFF6FF;border-radius:8px;">
                   <tr>
-                    <td style="padding:14px 16px;font-size:14px;color:#616161;">In stock (all locations)</td>
+                    <td style="padding:14px 16px;font-size:14px;color:#64748B;">In stock (all locations)</td>
                     <td align="right" style="padding:14px 16px;font-size:14px;font-weight:600;"><span style="${pillStyle}">${escapeHtml(stockText)}</span></td>
                   </tr>
                   <tr>
-                    <td style="padding:0 16px 14px;font-size:14px;color:#616161;">Your threshold</td>
-                    <td align="right" style="padding:0 16px 14px;font-size:14px;font-weight:600;">${threshold}</td>
+                    <td style="padding:0 16px 14px;font-size:14px;color:#64748B;">Your threshold</td>
+                    <td align="right" style="padding:0 16px 14px;font-size:14px;font-weight:600;color:#1E293B;">${threshold}</td>
                   </tr>
                 </table>
                 <table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:24px;">
                   <tr>
-                    <td style="border-radius:8px;background:#303030;">
+                    <td style="border-radius:8px;background:#2563EB;">
                       <a href="${escapeHtml(appUrl)}" style="display:inline-block;padding:12px 20px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none;">Open dashboard</a>
                     </td>
                   </tr>
@@ -81,9 +81,9 @@ export function lowStockAlertEmail({ shop, productName, quantity, threshold }) {
               </td>
             </tr>
             <tr>
-              <td style="padding:16px 24px;border-top:1px solid #e3e3e3;font-size:12px;line-height:1.5;color:#8a8a8a;">
+              <td style="padding:16px 24px;border-top:1px solid #E2E8F0;font-size:12px;line-height:1.5;color:#64748B;">
                 You're getting this because ${escapeHtml(APP_NAME)} is installed on ${escapeHtml(shop)}.
-                <a href="${escapeHtml(settingsUrl)}" style="color:#616161;">Change alert settings</a>
+                <a href="${escapeHtml(settingsUrl)}" style="color:#2563EB;">Change alert settings</a>
               </td>
             </tr>
           </table>

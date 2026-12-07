@@ -2,9 +2,111 @@ import { useEffect, useRef } from "react";
 import { useLoaderData, useNavigate, useNavigation, useRevalidator } from "react-router";
 import { authenticate } from "../shopify.server";
 import { getSettings, DEFAULT_THRESHOLD } from "../settings.server";
-import { isLowStock, lowStockSearchQuery } from "../low-stock";
+import prisma from "../db.server";
+import {
+  isLowStock,
+  lowStockSearchQuery,
+  gettingCloseRange,
+  gettingCloseSearchQuery,
+  startOfMonthInTimeZone,
+} from "../low-stock";
 
 const PAGE_SIZE = 20;
+const GETTING_CLOSE_LIMIT = 10;
+
+// Extra information for the dashboard when nothing is low: items getting close
+// to the threshold, the number of tracked variants, and emails sent this
+// month. Runs as its own request so the low-stock list never depends on it;
+// if any part fails, that part is left out and the rest still shows.
+async function loadEmptyStateInsights(admin, shop, threshold) {
+  const range = gettingCloseRange(threshold);
+  let gettingClose = null;
+  let trackedVariants = null;
+  let timeZone = null;
+
+  try {
+    const response = await admin.graphql(
+      `
+      #graphql
+      query emptyStateInsights($closeQuery: String!, $closeFirst: Int!) {
+        shop {
+          ianaTimezone
+        }
+        trackedVariants: productVariantsCount(query: "managed:true") {
+          count
+          precision
+        }
+        gettingClose: productVariants(
+          first: $closeFirst
+          query: $closeQuery
+          sortKey: INVENTORY_QUANTITY
+        ) {
+          nodes {
+            id
+            title
+            inventoryQuantity
+            inventoryItem {
+              tracked
+            }
+            product {
+              id
+              title
+            }
+          }
+        }
+      }
+    `,
+      {
+        variables: {
+          closeQuery: gettingCloseSearchQuery(threshold),
+          // A few spare rows in case the search index lags and some get
+          // filtered out below.
+          closeFirst: GETTING_CLOSE_LIMIT + 5,
+        },
+      },
+    );
+    const { data } = await response.json();
+
+    timeZone = data.shop?.ianaTimezone ?? null;
+    trackedVariants = data.trackedVariants ?? null;
+
+    // Same double-check as the low-stock list: tracked items only, and the
+    // live quantity must really be in range.
+    const items = data.gettingClose.nodes
+      .filter(
+        (variant) =>
+          variant.inventoryItem?.tracked &&
+          variant.inventoryQuantity >= range.min &&
+          variant.inventoryQuantity <= range.max,
+      )
+      .map((variant) => ({
+        id: variant.id,
+        productTitle: variant.product.title,
+        // Products without options have a single "Default Title" variant.
+        variantTitle: variant.title === "Default Title" ? "" : variant.title,
+        inventoryQuantity: variant.inventoryQuantity,
+        productId: variant.product.id.split("/").pop(),
+      }));
+
+    gettingClose = {
+      items: items.slice(0, GETTING_CLOSE_LIMIT),
+      hasMore: items.length > GETTING_CLOSE_LIMIT,
+    };
+  } catch (error) {
+    console.error(`Failed to load dashboard insights for ${shop}:`, error);
+  }
+
+  let emailsSentThisMonth = null;
+  try {
+    emailsSentThisMonth = await prisma.sentAlert.count({
+      where: { shop, sentAt: { gte: startOfMonthInTimeZone(new Date(), timeZone) } },
+    });
+  } catch (error) {
+    console.error(`Failed to count sent emails for ${shop}:`, error);
+  }
+
+  return { range, gettingClose, trackedVariants, emailsSentThisMonth };
+}
 
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
@@ -93,6 +195,11 @@ export const loader = async ({ request }) => {
       threshold,
       email: settings.email,
       error: null,
+      // Only needed for the "Everything's in stock" view. Never throws.
+      insights:
+        variants.length === 0
+          ? await loadEmptyStateInsights(admin, session.shop, threshold)
+          : null,
     };
   } catch (error) {
     console.error(`Failed to load low stock items for ${session.shop}:`, error);
@@ -102,12 +209,14 @@ export const loader = async ({ request }) => {
       threshold,
       email: settings.email,
       error: "Something went wrong while loading your inventory from Shopify.",
+      insights: null,
     };
   }
 };
 
 export default function Index() {
-  const { variants, pageInfo, threshold, email, error } = useLoaderData();
+  const { variants, pageInfo, threshold, email, error, insights } =
+    useLoaderData();
   const navigate = useNavigate();
   const navigation = useNavigation();
   const revalidator = useRevalidator();
@@ -138,7 +247,7 @@ export default function Index() {
   }, [navigate, pageInfo]);
 
   return (
-    <s-page heading="Low stock">
+    <s-page heading="Dashboard">
       {!email && (
         <s-banner tone="warning" heading="Alerts are paused">
           <s-paragraph>
@@ -172,14 +281,22 @@ export default function Index() {
         >
           {variants.length === 0 ? (
             <s-stack alignItems="center" gap="base" padding="large">
+              <s-image
+                src="/empty-state.svg"
+                alt=""
+                accessibilityRole="presentation"
+                inlineSize="auto"
+              ></s-image>
               <s-heading>Everything&apos;s in stock</s-heading>
-              <s-paragraph>
+              <s-paragraph color="subdued">
                 No items have {threshold} or fewer in stock.
                 {email
                   ? ` We'll email ${email} when one does.`
                   : " Add an alert email to get notified when one does."}
               </s-paragraph>
-              <s-button href="/app/settings">Change threshold</s-button>
+              <s-button variant="primary" href="/app/settings">
+                Change threshold
+              </s-button>
             </s-stack>
           ) : (
             <s-table
@@ -205,9 +322,11 @@ export default function Index() {
                     </s-table-cell>
                     <s-table-cell>
                       {variant.inventoryQuantity <= 0 ? (
-                        <s-badge tone="critical">Out of stock</s-badge>
+                        <s-badge tone="critical" icon="x-circle">
+                          Out of stock
+                        </s-badge>
                       ) : (
-                        <s-badge tone="warning">
+                        <s-badge tone="warning" icon="alert-triangle">
                           {`${variant.inventoryQuantity} left`}
                         </s-badge>
                       )}
@@ -220,26 +339,39 @@ export default function Index() {
         </s-section>
       )}
 
-      <s-section slot="aside" heading="Email alerts">
+      {!error && variants.length === 0 && insights && (
+        renderEmptyStateInsights(insights)
+      )}
+
+      <s-section slot="aside" accessibilityLabel="Email alerts">
         <s-stack gap="base">
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-icon type="notification" tone="info"></s-icon>
+            <s-heading>Email alerts</s-heading>
+          </s-stack>
           <s-stack direction="inline" gap="small" alignItems="center">
-            <s-text>Status</s-text>
+            <s-text color="subdued">Status</s-text>
             {email ? (
-              <s-badge tone="success">On</s-badge>
+              <s-badge tone="success" icon="check-circle">
+                On
+              </s-badge>
             ) : (
-              <s-badge tone="warning">Paused</s-badge>
+              <s-badge tone="warning" icon="alert-triangle">
+                Paused
+              </s-badge>
             )}
           </s-stack>
-          <s-paragraph>
+          <s-stack direction="inline" gap="small-200" alignItems="center">
+            <s-icon type="email" tone="info" size="small"></s-icon>
             {email ? (
-              <>
+              <s-text>
                 Sent to <s-text type="strong">{email}</s-text>
-              </>
+              </s-text>
             ) : (
-              "No alert email yet."
+              <s-text color="subdued">No alert email yet.</s-text>
             )}
-          </s-paragraph>
-          <s-paragraph>
+          </s-stack>
+          <s-paragraph color="subdued">
             You&apos;ll get one email when an item&apos;s stock reaches{" "}
             <s-text type="strong">{threshold}</s-text> or fewer.
           </s-paragraph>
@@ -247,5 +379,103 @@ export default function Index() {
         </s-stack>
       </s-section>
     </s-page>
+  );
+}
+
+function formatCount(value) {
+  return value.toLocaleString("en-US");
+}
+
+function renderQuickNumber(icon, tone, label, value) {
+  return (
+    <s-box padding="base" border="base" borderRadius="base">
+      {/* Number first, with its colored icon, and the label underneath, so
+          the number is what the eye lands on. */}
+      <s-stack gap="small-300">
+        <s-stack direction="inline" gap="small-200" alignItems="center">
+          <s-icon type={icon} tone={tone}></s-icon>
+          <s-heading>{value}</s-heading>
+        </s-stack>
+        <s-text color="subdued">{label}</s-text>
+      </s-stack>
+    </s-box>
+  );
+}
+
+// Shown under "Everything's in stock": quick numbers and items getting close
+// to the threshold. Each part hides itself if its data couldn't be loaded.
+function renderEmptyStateInsights(insights) {
+  const { range, gettingClose, trackedVariants, emailsSentThisMonth } = insights;
+
+  const trackedValue = trackedVariants
+    ? `${formatCount(trackedVariants.count)}${trackedVariants.precision === "AT_LEAST" ? "+" : ""}`
+    : "—";
+  const sentValue =
+    emailsSentThisMonth === null ? "—" : formatCount(emailsSentThisMonth);
+
+  return (
+    <>
+      <s-section accessibilityLabel="Quick numbers">
+        {/* Two cards side by side, stacking on narrow screens. */}
+        <s-grid gridTemplateColumns="repeat(auto-fit, minmax(180px, 1fr))" gap="base">
+          {renderQuickNumber("inventory", "info", "Tracked variants", trackedValue)}
+          {renderQuickNumber("email", "success", "Emails sent this month", sentValue)}
+        </s-grid>
+      </s-section>
+
+      {gettingClose && (
+        <s-section accessibilityLabel="Getting close to low stock">
+          <s-stack gap="base">
+            <s-stack gap="small-200">
+              <s-stack direction="inline" gap="small-200" alignItems="center">
+                {/* Amber: these items need attention soon. */}
+                <s-icon type="clock" tone="warning"></s-icon>
+                <s-heading>Getting close to low stock</s-heading>
+              </s-stack>
+              <s-paragraph color="subdued">
+                {`Items with ${formatCount(range.min)}–${formatCount(range.max)} left. Reorder these before they reach your threshold.`}
+              </s-paragraph>
+            </s-stack>
+
+            {gettingClose.items.length === 0 ? (
+              <s-paragraph>Nothing is close to your threshold either.</s-paragraph>
+            ) : (
+              <s-table>
+                <s-table-header-row>
+                  <s-table-header listSlot="primary">Product</s-table-header>
+                  <s-table-header listSlot="secondary">Variant</s-table-header>
+                  <s-table-header listSlot="inline" format="numeric">
+                    Available
+                  </s-table-header>
+                </s-table-header-row>
+                <s-table-body>
+                  {gettingClose.items.map((item) => (
+                    <s-table-row key={item.id}>
+                      <s-table-cell>
+                        <s-link href={`shopify://admin/products/${item.productId}`}>
+                          {item.productTitle}
+                        </s-link>
+                      </s-table-cell>
+                      <s-table-cell>{item.variantTitle}</s-table-cell>
+                      <s-table-cell>
+                        <s-badge tone="info">
+                          {`${formatCount(item.inventoryQuantity)} left`}
+                        </s-badge>
+                      </s-table-cell>
+                    </s-table-row>
+                  ))}
+                </s-table-body>
+              </s-table>
+            )}
+
+            {gettingClose.hasMore && (
+              <s-text color="subdued">
+                {`Showing the ${GETTING_CLOSE_LIMIT} items with the least stock.`}
+              </s-text>
+            )}
+          </s-stack>
+        </s-section>
+      )}
+    </>
   );
 }

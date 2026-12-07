@@ -21,6 +21,7 @@ export const action = async ({ request }) => {
       // 48h after uninstall, since it holds the merchant's email/threshold.
       await prisma.settings.delete({ where: { shop } }).catch(() => {});
       await prisma.lowStockAlert.deleteMany({ where: { shop } });
+      await prisma.sentAlert.deleteMany({ where: { shop } });
       break;
 
     default:
