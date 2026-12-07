@@ -39,11 +39,25 @@ model Settings {
     email String?
 }
 
+// One row per low-stock episode of an item: created when the item drops to the
+// threshold or lower, deleted when it's restocked above it (or the threshold
+// changes), so the next drop is a new episode with a new id.
+// status tracks the email for this episode (see app/alert-delivery.server.js):
+// PENDING -> SENDING -> SENT, or FAILED (will be retried) or GAVE_UP (won't).
+// emailPayload is a frozen copy of the email so every retry sends exactly the
+// same request with the same Resend idempotency key.
 model LowStockAlert {
-  id              String   @id @default(cuid())
+  id              String    @id @default(cuid())
   shop            String
   inventoryItemId String
-  alertedAt       DateTime @default(now())
+  alertedAt       DateTime  @default(now())
+  status          String    @default("PENDING")
+  attempts        Int       @default(0)
+  lastAttemptAt   DateTime?
+  sentAt          DateTime?
+  resendId        String?
+  lastError       String?
+  emailPayload    String?
 
   @@unique([shop, inventoryItemId])
 }
@@ -51,11 +65,13 @@ model LowStockAlert {
 // added (never cleared on restock or threshold change, unlike LowStockAlert),
 // so the dashboard can count emails sent this month. Failed sends aren't
 // recorded. Deleted with the rest of the shop's data on shop/redact.
+// resendId is unique: an idempotent retry returns the same Resend id, so the
+// same email can't be counted twice.
 model SentAlert {
   id              String   @id @default(cuid())
   shop            String
   inventoryItemId String
-  resendId        String?
+  resendId        String?  @unique
   sentAt          DateTime @default(now())
 
   @@index([shop, sentAt])

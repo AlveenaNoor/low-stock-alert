@@ -4,6 +4,7 @@ import { sendMail } from "../mail.server";
 import { getSettings, DEFAULT_THRESHOLD } from "../settings.server";
 import { lowStockAlertEmail } from "../emails/low-stock-alert.server";
 import { isLowStock } from "../low-stock";
+import { deliverLowStockAlert } from "../alert-delivery.server";
 
 export const action = async ({ request }) => {
   const { shop, payload, admin } = await authenticate.webhook(request);
@@ -61,24 +62,17 @@ export const action = async ({ request }) => {
     return new Response();
   }
 
-  // Record the alert before sending. The unique constraint makes this the
-  // dedupe check, so webhook retries can't send the same alert twice.
-  try {
-    await prisma.lowStockAlert.create({
-      data: { shop, inventoryItemId: gid },
-    });
-  } catch (error) {
-    if (error.code === "P2002") {
-      return new Response();
-    }
-    throw error;
-  }
-
-  let sent;
-  try {
+  // Records the alert (one per low-stock episode) and sends its email once.
+  // Duplicate and retried webhooks resume the same alert instead of being
+  // skipped, and can't send it twice. A 5xx tells Shopify to retry later.
+  const { status } = await deliverLowStockAlert({
+    db: prisma,
+    send: sendMail,
+    shop,
+    inventoryItemId: gid,
     // The recipient is this shop's own saved alert email. `shop` comes from
     // the webhook's verified signature, so one store can't read another's.
-    sent = await sendMail({
+    buildEmail: () => ({
       to: settings.email,
       ...lowStockAlertEmail({
         shop,
@@ -86,27 +80,8 @@ export const action = async ({ request }) => {
         quantity: inventoryQuantity,
         threshold,
       }),
-    });
-  } catch (error) {
-    console.error(`Low stock email failed for ${shop}:`, error);
-    // Clear the record so Shopify's retry can try sending again.
-    await prisma.lowStockAlert.deleteMany({
-      where: { shop, inventoryItemId: gid },
-    });
-    return new Response(null, { status: 500 });
-  }
+    }),
+  });
 
-  // Resend accepted the email: count it for "Emails sent this month". This
-  // runs only after a successful send, so failed attempts are never counted.
-  // If it fails, the email has still gone out, so log it and return 200;
-  // a 500 here would make Shopify retry for an alert that was already sent.
-  try {
-    await prisma.sentAlert.create({
-      data: { shop, inventoryItemId: gid, resendId: sent?.messageId ?? null },
-    });
-  } catch (error) {
-    console.error(`Couldn't record sent alert for ${shop}:`, error);
-  }
-
-  return new Response();
+  return new Response(null, { status });
 };

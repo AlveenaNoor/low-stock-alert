@@ -17,3 +17,6 @@ node_modules
 .gemini
 .mcp.json
 .vscode
+
+# Tests (not needed in the image).
+tests
