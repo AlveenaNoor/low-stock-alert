@@ -111,7 +111,7 @@ export default function Settings() {
               <s-number-field
                 name="threshold"
                 label="Alert at this stock level or lower"
-                details={`You'll get one email when an item's total stock (across all locations) reaches this number or lower. Changing it re-checks every item. Whole numbers from 1 to ${MAX_THRESHOLD.toLocaleString("en-US")}.`}
+                details={`You'll get one email when an item's total stock (across all locations) reaches this number or lower. Changing it resets alerts: each item is checked again the next time its stock changes. Whole numbers from 1 to ${MAX_THRESHOLD.toLocaleString("en-US")}.`}
                 defaultValue={String(threshold)}
                 min={1}
                 max={MAX_THRESHOLD}
