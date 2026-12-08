@@ -5,7 +5,7 @@
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration
 
 client_id = "8993ffe2471895ad5aeaa5c6b414cbfa"
-name = "Stocknudge"
+name = "Stocknudge-Low Stock Alert"
 application_url = "https://app.stocknudge.app"
 embedded = true
 
