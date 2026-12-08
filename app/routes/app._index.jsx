@@ -10,15 +10,17 @@ import {
   gettingCloseSearchQuery,
   startOfMonthInTimeZone,
 } from "../low-stock";
+import { loadAlertStatuses } from "../alert-status.server";
 
 const PAGE_SIZE = 20;
 const GETTING_CLOSE_LIMIT = 10;
 
-// Extra information for the dashboard when nothing is low: items getting close
-// to the threshold, the number of tracked variants, and emails sent this
-// month. Runs as its own request so the low-stock list never depends on it;
-// if any part fails, that part is left out and the rest still shows.
-async function loadEmptyStateInsights(admin, shop, threshold) {
+// Extra information for the dashboard: the number of tracked variants and
+// emails sent this month (always), plus items getting close to the threshold
+// (only when nothing is low). Runs as its own request so the low-stock list
+// never depends on it; if any part fails, that part is left out and the rest
+// still shows.
+async function loadInsights(admin, shop, threshold, { withGettingClose }) {
   const range = gettingCloseRange(threshold);
   let gettingClose = null;
   let trackedVariants = null;
@@ -28,10 +30,15 @@ async function loadEmptyStateInsights(admin, shop, threshold) {
     const response = await admin.graphql(
       `
       #graphql
-      query emptyStateInsights($closeQuery: String!, $closeFirst: Int!) {
+      query dashboardInsights(
+        $closeQuery: String!
+        $closeFirst: Int!
+        $withGettingClose: Boolean!
+      ) {
         shop {
           ianaTimezone
         }
+        # A single count, without loading the variants themselves.
         trackedVariants: productVariantsCount(query: "managed:true") {
           count
           precision
@@ -40,7 +47,7 @@ async function loadEmptyStateInsights(admin, shop, threshold) {
           first: $closeFirst
           query: $closeQuery
           sortKey: INVENTORY_QUANTITY
-        ) {
+        ) @include(if: $withGettingClose) {
           nodes {
             id
             title
@@ -62,6 +69,7 @@ async function loadEmptyStateInsights(admin, shop, threshold) {
           // A few spare rows in case the search index lags and some get
           // filtered out below.
           closeFirst: GETTING_CLOSE_LIMIT + 5,
+          withGettingClose,
         },
       },
     );
@@ -70,28 +78,30 @@ async function loadEmptyStateInsights(admin, shop, threshold) {
     timeZone = data.shop?.ianaTimezone ?? null;
     trackedVariants = data.trackedVariants ?? null;
 
-    // Same double-check as the low-stock list: tracked items only, and the
-    // live quantity must really be in range.
-    const items = data.gettingClose.nodes
-      .filter(
-        (variant) =>
-          variant.inventoryItem?.tracked &&
-          variant.inventoryQuantity >= range.min &&
-          variant.inventoryQuantity <= range.max,
-      )
-      .map((variant) => ({
-        id: variant.id,
-        productTitle: variant.product.title,
-        // Products without options have a single "Default Title" variant.
-        variantTitle: variant.title === "Default Title" ? "" : variant.title,
-        inventoryQuantity: variant.inventoryQuantity,
-        productId: variant.product.id.split("/").pop(),
-      }));
+    if (withGettingClose) {
+      // Same double-check as the low-stock list: tracked items only, and the
+      // live quantity must really be in range.
+      const items = data.gettingClose.nodes
+        .filter(
+          (variant) =>
+            variant.inventoryItem?.tracked &&
+            variant.inventoryQuantity >= range.min &&
+            variant.inventoryQuantity <= range.max,
+        )
+        .map((variant) => ({
+          id: variant.id,
+          productTitle: variant.product.title,
+          // Products without options have a single "Default Title" variant.
+          variantTitle: variant.title === "Default Title" ? "" : variant.title,
+          inventoryQuantity: variant.inventoryQuantity,
+          productId: variant.product.id.split("/").pop(),
+        }));
 
-    gettingClose = {
-      items: items.slice(0, GETTING_CLOSE_LIMIT),
-      hasMore: items.length > GETTING_CLOSE_LIMIT,
-    };
+      gettingClose = {
+        items: items.slice(0, GETTING_CLOSE_LIMIT),
+        hasMore: items.length > GETTING_CLOSE_LIMIT,
+      };
+    }
   } catch (error) {
     console.error(`Failed to load dashboard insights for ${shop}:`, error);
   }
@@ -153,6 +163,7 @@ export const loader = async ({ request }) => {
             displayName
             inventoryQuantity
             inventoryItem {
+              id
               tracked
             }
             product {
@@ -185,26 +196,41 @@ export const loader = async ({ request }) => {
       .map((variant) => ({
         id: variant.id,
         displayName: variant.displayName,
+        inventoryItemId: variant.inventoryItem.id,
         inventoryQuantity: variant.inventoryQuantity,
         productId: variant.product.id.split("/").pop(),
       }));
 
+    // Whether each low item's alert email went out. If this fails, the
+    // table just leaves the Alert column out.
+    let alerts = null;
+    try {
+      alerts = await loadAlertStatuses(
+        prisma,
+        session.shop,
+        variants.map((variant) => variant.inventoryItemId),
+      );
+    } catch (alertError) {
+      console.error(`Failed to load alert statuses for ${session.shop}:`, alertError);
+    }
+
     return {
       variants,
+      alerts,
       pageInfo: data.productVariants.pageInfo,
       threshold,
       email: settings.email,
       error: null,
-      // Only needed for the "Everything's in stock" view. Never throws.
-      insights:
-        variants.length === 0
-          ? await loadEmptyStateInsights(admin, session.shop, threshold)
-          : null,
+      // Never throws.
+      insights: await loadInsights(admin, session.shop, threshold, {
+        withGettingClose: variants.length === 0,
+      }),
     };
   } catch (error) {
     console.error(`Failed to load low stock items for ${session.shop}:`, error);
     return {
       variants: [],
+      alerts: null,
       pageInfo: null,
       threshold,
       email: settings.email,
@@ -215,7 +241,7 @@ export const loader = async ({ request }) => {
 };
 
 export default function Index() {
-  const { variants, pageInfo, threshold, email, error, insights } =
+  const { variants, alerts, pageInfo, threshold, email, error, insights } =
     useLoaderData();
   const navigate = useNavigate();
   const navigation = useNavigation();
@@ -311,6 +337,9 @@ export default function Index() {
                 <s-table-header listSlot="secondary" format="numeric">
                   Stock
                 </s-table-header>
+                {alerts && (
+                  <s-table-header listSlot="inline">Alert</s-table-header>
+                )}
               </s-table-header-row>
               <s-table-body>
                 {variants.map((variant) => (
@@ -331,6 +360,11 @@ export default function Index() {
                         </s-badge>
                       )}
                     </s-table-cell>
+                    {alerts && (
+                      <s-table-cell>
+                        {renderAlert(alerts[variant.inventoryItemId], email)}
+                      </s-table-cell>
+                    )}
                   </s-table-row>
                 ))}
               </s-table-body>
@@ -339,9 +373,7 @@ export default function Index() {
         </s-section>
       )}
 
-      {!error && variants.length === 0 && insights && (
-        renderEmptyStateInsights(insights)
-      )}
+      {!error && insights && renderInsights(insights)}
 
       <s-section slot="aside" accessibilityLabel="Email alerts">
         <s-stack gap="base">
@@ -402,9 +434,24 @@ function renderQuickNumber(icon, tone, label, value) {
   );
 }
 
-// Shown under "Everything's in stock": quick numbers and items getting close
-// to the threshold. Each part hides itself if its data couldn't be loaded.
-function renderEmptyStateInsights(insights) {
+// The Alert column: whether this item's email went out. With no alert email
+// saved, nothing can be sent, which the "Alerts are paused" banner explains.
+function renderAlert(alert, email) {
+  if (!alert) return null;
+  if (!email && alert.tone !== "success") {
+    return <s-text color="subdued">Alerts paused</s-text>;
+  }
+  return (
+    <s-badge tone={alert.tone} icon={alert.icon}>
+      {alert.label}
+    </s-badge>
+  );
+}
+
+// Quick numbers (always), and items getting close to the threshold (only
+// loaded when nothing is low). Each part hides itself if its data couldn't
+// be loaded.
+function renderInsights(insights) {
   const { range, gettingClose, trackedVariants, emailsSentThisMonth } = insights;
 
   const trackedValue = trackedVariants
