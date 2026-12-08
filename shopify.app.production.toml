@@ -1,0 +1,46 @@
+# Production app: Stocknudge, served from https://app.stocknudge.app (Render).
+# The development app keeps using shopify.app.toml.
+#
+# Release with:  shopify app deploy --config production
+# Learn more at https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "8993ffe2471895ad5aeaa5c6b414cbfa"
+name = "Stocknudge"
+application_url = "https://app.stocknudge.app"
+embedded = true
+
+[build]
+# Never point this app at a local development tunnel.
+automatically_update_urls_on_dev = false
+
+[access_scopes]
+# Read-only: the app never changes products or inventory.
+scopes = "read_products,read_inventory"
+optional_scopes = [ ]
+use_legacy_install_flow = false
+
+[auth]
+redirect_urls = [
+  "https://app.stocknudge.app/auth/callback",
+  "https://app.stocknudge.app/auth/shopify/callback"
+]
+
+[webhooks]
+api_version = "2026-04"
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/uninstalled"
+  topics = [ "app/uninstalled" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/scopes_update"
+  topics = [ "app/scopes_update" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/inventory_levels/update"
+  topics = [ "inventory_levels/update" ]
+
+  # Mandatory privacy (compliance) webhooks.
+  [[webhooks.subscriptions]]
+  compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+  uri = "/webhooks/compliance"
