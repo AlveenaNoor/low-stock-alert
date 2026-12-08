@@ -1,6 +1,6 @@
 /* eslint-env node */
-// A small in-memory stand-in for the Prisma calls alert delivery makes
-// (LowStockAlert and SentAlert). Like Postgres, each call runs as one atomic
+// A small in-memory stand-in for the Prisma calls the tests exercise
+// (LowStockAlert, SentAlert, Session and Settings). Like Postgres, each call runs as one atomic
 // step: nothing else can run between a call's WHERE check and its write.
 // Like Prisma, calls are lazy and only run when awaited or passed to
 // $transaction, so a failed transaction writes nothing.
@@ -74,7 +74,7 @@ const uniqueError = () =>
 const copy = (row) => (row ? structuredClone(row) : null);
 
 export function createFakeDb() {
-  const tables = { lowStockAlert: [], sentAlert: [] };
+  const tables = { lowStockAlert: [], sentAlert: [], session: [], settings: [] };
   const faults = { failNextTransaction: false };
 
   // Prisma-style lazy call: runs once, on first await or in $transaction.
@@ -152,6 +152,14 @@ export function createFakeDb() {
     sentAlert: model("sentAlert", {
       unique: (a, b) => a.resendId !== null && a.resendId === b.resendId,
       defaults: () => ({ resendId: null, sentAt: new Date() }),
+    }),
+    session: model("session", {
+      unique: (a, b) => a.id === b.id,
+      defaults: () => ({ isOnline: false, scope: null, expires: null }),
+    }),
+    settings: model("settings", {
+      unique: (a, b) => a.shop === b.shop,
+      defaults: () => ({ threshold: null, email: null }),
     }),
     $transaction: async (calls) => {
       if (faults.failNextTransaction) {

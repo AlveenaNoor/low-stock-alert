@@ -18,7 +18,7 @@
     "graphql-codegen": "graphql-codegen",
     "vite": "vite",
     "typecheck": "react-router typegen && tsc --noEmit",
-    "test": "node --test tests/alert-delivery.test.js tests/mail.test.js"
+    "test": "node --test tests/alert-delivery.test.js tests/mail.test.js tests/compliance.test.js tests/landing.test.js"
   },
   "type": "module",
   "engines": {

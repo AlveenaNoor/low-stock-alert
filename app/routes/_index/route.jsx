@@ -1,21 +1,22 @@
-import { redirect, Form, Link, useLoaderData } from "react-router";
-import { login } from "../../shopify.server";
+import { redirect, Link } from "react-router";
 import { APP_NAME } from "../../app-config";
 import styles from "./styles.module.css";
 
 export const loader = async ({ request }) => {
   const url = new URL(request.url);
 
+  // Shopify opens the app URL with ?shop=... ; send those visits into the
+  // app, where Shopify's authentication takes over.
   if (url.searchParams.get("shop")) {
     throw redirect(`/app?${url.searchParams.toString()}`);
   }
 
-  return { showForm: Boolean(login) };
+  // Merchants install and open the app from Shopify, so this public page
+  // never asks for a shop domain (Shopify App Store requirement 2.3.1).
+  return null;
 };
 
 export default function App() {
-  const { showForm } = useLoaderData();
-
   return (
     <div className={styles.index}>
       <div className={styles.content}>
@@ -24,18 +25,6 @@ export default function App() {
           Get an email the moment a product runs low, so you can restock before
           you sell out.
         </p>
-        {showForm && (
-          <Form className={styles.form} method="post" action="/auth/login">
-            <label className={styles.label}>
-              <span>Shop domain</span>
-              <input className={styles.input} type="text" name="shop" />
-              <span>e.g: my-shop-domain.myshopify.com</span>
-            </label>
-            <button className={styles.button} type="submit">
-              Log in
-            </button>
-          </Form>
-        )}
         <ul className={styles.list}>
           <li>
             <strong>Email alerts</strong>. Get notified automatically when a
